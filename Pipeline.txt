@@ -1,0 +1,60 @@
+Pipeline:
+
+1.url_search.py 
+->urls.csv
+
+2.text_extraction.py 
+->texts.csv
+
+3.clean_df_to_translate.py
+->texts_to_translate.csv
+->titles_to_translate.csv
+
+4.translate_text.py 
+->gold_titles.csv
+->gold_texts.csv
+
+
+5.title_analysis
+ ->final_test.csv
+ ->test_titles.csv
+
+6.text_analysis
+ - Graficacion de nodos?
+ ->fragments_test.csv
+ ->embbedings_test.csv
+ ->clusters_test.csv
+ ->clusters.txt
+
+7.llm_call.py
+->globalpulse_report.txt
+->cluster_analysis.dir -> clusters and report
+
+8.dashboard_pipeline.py
+9.media_intelligence.py
+
+
+ DATA:
+ ->clusters.txt
+ ->clusters_test.csv
+ ->embeddings_test.csv
+ ->final_test.csv
+ ->fragmemnts_test.csv
+ ->gold_texts.csv
+ ->gold_titles.csv
+ ->test_titles.csv
+ ->texts.csv
+ ->texts_to_translate.csv
+ ->titles_to_translate.csv
+ ->urls.csv
+
+
+
+
+
+
+
+
+
+
+

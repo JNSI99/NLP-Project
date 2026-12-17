@@ -22,7 +22,7 @@ SCHEMAS = {
     "gold_texts.csv": ["article_id", "title", "language", "body", "body_en", "title_en"],
     "texts.csv": ["article_id", "title", "url", "source", "language", "body", "extraction_status", "extraction_method"],
     "test_titles.csv": ["article_id", "title", "language", "title_en", "frame_analysis", "tone"],
-    "final_test.csv": ["article_id", "title", "language", "title_en", "actor", "actor_role"],
+    "final_test.csv": ["article_id", "title", "language", "title_en", "actor", "actor_type", "actor_role"],
     "embbedings_test.csv": ["article_id", "fragment_id", "fragment", "embedding"],
     "clusters_test.csv": ["article_id", "fragment_id", "fragment", "embedding", "cluster", "cluster_probability"],
 }
@@ -267,7 +267,7 @@ def main():
         out[["source", "url"]] = out[["source", "url"]].fillna("")
         return out
     articles = attach_source(tables["test_titles.csv"])
-    roles = attach_source(tables["final_test.csv"][["article_id", "title", "title_en", "language", "actor", "actor_role"]])
+    roles = attach_source(tables["final_test.csv"][["article_id", "title", "title_en", "language", "actor", "actor_type", "actor_role"]])
     issues.append(f"test_titles.csv: {len(articles)} filas conservadas; {int(articles.source.eq('').sum())} sin medio vinculado.")
     metadata = texts[["article_id", "source", "language", "title", "url"]].copy()
 
@@ -331,6 +331,103 @@ def main():
         show_table(articles, "titulares_filtrados")
 
     with tabs[1]:
+        st.subheader("Tipos de actores · análisis comparativo")
+        st.caption("Clasificación NER de spaCy: PERSON (personas), ORG (organizaciones), GPE (entidades geopolíticas). "
+                   "Cada fila de final_test.csv representa una mención actor–rol; no equivale necesariamente a un artículo único.")
+        known_types = ["PERSON", "ORG", "GPE"]
+        typed = roles.copy()
+        typed["actor_type"] = typed["actor_type"].replace("", "Sin clasificar")
+        type_options = known_types + sorted(set(typed.actor_type) - set(known_types))
+        a_types, b_types = st.columns([2, 3])
+        with a_types:
+            picked_types = st.multiselect("Seleccionar tipos de actor (vacío = todos)",
+                                        type_options, key="actor_type_selector")
+        with b_types:
+            min_mentions = st.slider("Mínimo de menciones por categoría del histograma", 1, 50, 1,
+                                     key="actor_type_min_mentions")
+        if picked_types:
+            typed = typed.loc[typed.actor_type.isin(picked_types)].copy()
+        valid_typed = typed.loc[typed.actor.ne("")].copy()
+        t1, t2, t3, t4 = st.columns(4)
+        t1.metric("Menciones con actor", len(valid_typed))
+        t2.metric("Personas", int(valid_typed.actor_type.eq("PERSON").sum()))
+        t3.metric("Organizaciones", int(valid_typed.actor_type.eq("ORG").sum()))
+        t4.metric("Entidades geopolíticas", int(valid_typed.actor_type.eq("GPE").sum()))
+        st.write("**Distribución de tipos de actores**")
+        counts_type = valid_typed.actor_type.value_counts().rename_axis("tipo").reset_index(name="menciones")
+        if not counts_type.empty:
+            fig = px.bar(counts_type, x="tipo", y="menciones", text="menciones",
+                         labels={"tipo": "Tipo de actor", "menciones": "Menciones"})
+            st.plotly_chart(fig, width="stretch", key="actor_type_histogram")
+            show_table(counts_type, "distribucion_tipos_actor")
+        else:
+            st.info("No hay actores disponibles con los filtros seleccionados.")
+
+        st.write("**Tipo de actor × rol narrativo**")
+        typed_roles = valid_typed.loc[valid_typed.actor_role.ne("")].copy()
+        if not typed_roles.empty:
+            cross_type_role = pd.crosstab(typed_roles.actor_type, typed_roles.actor_role)
+            matrix_chart(cross_type_role, "actor_type_role", percent=True, unit="Menciones",
+                         row_label="tipo de actor", col_label="rol narrativo")
+            role_hist = (typed_roles.groupby(["actor_type", "actor_role"]).size()
+                         .reset_index(name="menciones"))
+            role_hist = role_hist.loc[role_hist.menciones.ge(min_mentions)]
+            if not role_hist.empty:
+                fig = px.bar(role_hist, x="actor_role", y="menciones", color="actor_type",
+                             barmode="group", labels={"actor_role": "Rol narrativo",
+                                                      "actor_type": "Tipo de actor"})
+                fig.update_layout(xaxis_tickangle=-30)
+                st.plotly_chart(fig, width="stretch", key="actor_type_role_bars")
+        else:
+            st.info("No hay pares tipo–rol disponibles.")
+
+        st.write("**Tipo de actor × idioma original**")
+        typed_lang = valid_typed.copy()
+        typed_lang["idioma_original"] = typed_lang.language.replace("", "Sin dato")
+        matrix_chart(pd.crosstab(typed_lang.actor_type, typed_lang.idioma_original),
+                     "actor_type_language", percent=True, unit="Menciones",
+                     row_label="tipo de actor", col_label="idioma")
+        lang_hist = (typed_lang.groupby(["idioma_original", "actor_type"]).size()
+                     .reset_index(name="menciones"))
+        lang_hist = lang_hist.loc[lang_hist.menciones.ge(min_mentions)]
+        if not lang_hist.empty:
+            fig = px.bar(lang_hist, x="idioma_original", y="menciones", color="actor_type",
+                         barmode="group", labels={"idioma_original": "Idioma original",
+                                                  "actor_type": "Tipo de actor"})
+            st.plotly_chart(fig, width="stretch", key="actor_type_language_bars")
+
+        st.write("**Tipo de actor × medio**")
+        typed_source = valid_typed.loc[valid_typed.source.ne("")].copy()
+        if not typed_source.empty:
+            source_type = pd.crosstab(typed_source.source, typed_source.actor_type)
+            matrix_chart(source_type, "actor_type_source", percent=True, unit="Menciones",
+                         row_label="medio", col_label="tipo de actor")
+        else:
+            st.info("No hay medios vinculados para esta comparación.")
+
+        st.write("**Actores más mencionados por tipo**")
+        top_n = st.slider("Número de actores por tipo", 3, 30, 10,
+                          key="actor_type_top_n")
+        top_actors = (valid_typed.groupby(["actor_type", "actor"]).size()
+                      .reset_index(name="menciones")
+                      .sort_values(["actor_type", "menciones", "actor"],
+                                   ascending=[True, False, True])
+                      .groupby("actor_type", group_keys=False).head(top_n))
+        if not top_actors.empty:
+            fig = px.bar(top_actors, x="menciones", y="actor", color="actor_type",
+                         orientation="h", facet_col="actor_type", facet_col_wrap=2,
+                         labels={"menciones": "Menciones", "actor_type": "Tipo"})
+            fig.update_yaxes(matches=None, showticklabels=True)
+            fig.update_layout(height=max(420, top_n * 35 + 150))
+            st.plotly_chart(fig, width="stretch", key="actor_type_top_actors")
+            show_table(top_actors, "top_actores_por_tipo")
+        with st.expander("Examinar menciones y comprobar etiquetas NER"):
+            show_table(valid_typed[["article_id", "source", "language", "title_en", "actor",
+                                    "actor_type", "actor_role", "url"]], "evidencia_tipos_actor")
+        st.caption("Los porcentajes de las matrices se calculan sobre menciones con datos disponibles; "
+                   "los filtros globales de medio e idioma también se aplican. "
+                   "Las categorías NER y los roles son predicciones automáticas y pueden contener errores.")
+        st.divider()
         st.subheader("Actores que acumulan al menos el 80 %")
         normalize = st.checkbox("Unificar US / U.S. / the United States / United States", value=True)
         actor_values = roles.actor.copy()
@@ -353,7 +450,7 @@ def main():
             st.write("**Roles asignados a este actor**")
             bar_counts(selected.actor_role, "actor_role", "actor_roles")
             st.caption("Valores originales de actor_role; requieren revisión contextual y no se emparejan listas automáticamente.")
-            show_table(selected[["article_id", "source", "title", "title_en", "actor", "actor_role", "url"]], "evidencia_actor")
+            show_table(selected[["article_id", "source", "title", "title_en", "actor", "actor_type", "actor_role", "url"]], "evidencia_actor")
             st.caption(f"Registros sin actor: {int(roles.actor.eq('').sum())}; no forman parte del denominador del 80 %.")
 
         st.divider()
@@ -421,7 +518,7 @@ def main():
                 evidence = evidence.loc[evidence.actor_analizado.isin(inspect_actors)]
             if inspect_roles:
                 evidence = evidence.loc[evidence.actor_role.isin(inspect_roles)]
-            show_table(evidence[["article_id", "source", "language", "title", "actor", "actor_analizado", "actor_role", "url"]], "evidencia_todos_actores_roles")
+            show_table(evidence[["article_id", "source", "language", "title", "actor", "actor_type", "actor_analizado", "actor_role", "url"]], "evidencia_todos_actores_roles")
 
     with tabs[2]:
         st.subheader("Atención temática y diversidad de cobertura")

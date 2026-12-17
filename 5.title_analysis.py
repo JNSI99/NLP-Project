@@ -64,7 +64,7 @@ def extract_actors(title):
     doc = nlp(title)
 
     return list(dict.fromkeys(
-        ent.text
+        (ent.text, ent.label_)
         for ent in doc.ents
         if ent.label_ in ["PERSON", "ORG", "GPE"]
     ))
@@ -105,6 +105,10 @@ def actor_framing(df, title_col="title_en"):
 
     # Eliminar filas sin actores
     df_result = df_result.dropna(subset=["actor"]).copy()
+
+    # Separar el nombre del actor de su tipo de entidad
+    df_result["actor_type"] = df_result["actor"].apply(lambda entity: entity[1])
+    df_result["actor"] = df_result["actor"].apply(lambda entity: entity[0])
 
     # Clasificar cada actor
     df_result["actor_role"] = df_result.apply(
